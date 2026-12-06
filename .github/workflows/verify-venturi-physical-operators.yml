@@ -1,0 +1,87 @@
+name: verify-venturi-physical-operators
+
+on:
+  pull_request:
+    paths:
+      - "studies/venturi-physical-operators/**"
+      - ".github/workflows/verify-venturi-physical-operators.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "studies/venturi-physical-operators/**"
+      - ".github/workflows/verify-venturi-physical-operators.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-venturi-physical-operators:
+    name: Exact-Q Venturi physical operators & root regression suite (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Exact-Q AST, zero-assert, and hygiene audit
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -I -B - <<'PY'
+          import ast
+          from pathlib import Path
+          import re
+
+          slash = chr(47)
+          rx_home = re.compile(slash + "ho" + "me" + slash + r"[A-Za-z0-9._-]+")
+          rx_users = re.compile(slash + "Us" + "ers" + slash + r"[A-Za-z0-9._-]+")
+          for root in (Path("studies/venturi-physical-operators"), Path(".github/workflows/verify-venturi-physical-operators.yml")):
+              paths = [root] if root.is_file() else sorted(root.rglob("*"))
+              for p in paths:
+                  if p.is_symlink():
+                      raise SystemExit(f"Symlink forbidden: {p}")
+                  if p.is_dir():
+                      continue
+                  raw = p.read_text(encoding="utf-8")
+                  if "\r" in raw:
+                      raise SystemExit(f"CRLF forbidden: {p}")
+                  if rx_home.search(raw) or rx_users.search(raw):
+                      raise SystemExit(f"Host path leak in {p}")
+                  if p.suffix == ".py":
+                      tree = ast.parse(raw, filename=str(p))
+                      for node in ast.walk(tree):
+                          if isinstance(node, ast.Assert):
+                              raise SystemExit(f"Bare assert forbidden in {p}:{node.lineno}")
+                          if p.name == "verify_venturi_operators.py":
+                              if isinstance(node, ast.Constant) and isinstance(node.value, float):
+                                  raise SystemExit(f"Float literal forbidden in {p}:{node.lineno}")
+                              if isinstance(node, ast.Div):
+                                  raise SystemExit(f"True-div (/) forbidden in {p}:{node.lineno}")
+          print("HYGIENE_AUDIT_OK")
+          PY
+
+      - name: Run 3-mode isolated exact-Q verifier, unit tests, and root regression suite
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B -m unittest discover -s tests
+          cd studies/venturi-physical-operators
+          h1="$(python3 -I -B verify_venturi_operators.py --check | sha256sum)"
+          h2="$(python3 -I -O -B verify_venturi_operators.py --check | sha256sum)"
+          h3="$(python3 -I -B -W error verify_venturi_operators.py --check | sha256sum)"
+          [ "$h1" = "$h2" ] && [ "$h2" = "$h3" ]
+          for flags in "-I -B" "-I -O -B" "-I -B -W error"; do
+            python3 $flags test_venturi_operators.py
+          done
