@@ -1,0 +1,77 @@
+{
+  "binary64_comparator": {
+    "binary64_verdict_flips": 5,
+    "flipped_case_ids": [
+      "cliff_cav_false_safe",
+      "cliff_cav_false_alarm",
+      "cliff_mach_false_safe",
+      "cliff_discharge_false_safe",
+      "exact_mach_ceiling"
+    ],
+    "ieee754_mant_dig": 53,
+    "interior_cavitation_corner_only_verdict": "SAFE",
+    "interior_cavitation_exact_verdict": "VIOLATION",
+    "point_cases_evaluated": 50
+  },
+  "bits": 120,
+  "hygiene": {
+    "all_python_files": [
+      "venturi_sqrt_enclosure.py",
+      "mutations.py",
+      "test_exact_sqrt_enclosure.py",
+      "check.py",
+      "float64_cliff_comparator.py"
+    ],
+    "bare_asserts": 0,
+    "c11_floats_math_heap_int128": 0,
+    "exact_python_ast_div": 0,
+    "exact_python_files": [
+      "venturi_sqrt_enclosure.py",
+      "mutations.py",
+      "test_exact_sqrt_enclosure.py",
+      "check.py"
+    ],
+    "exact_python_floats": 0,
+    "host_path_leaks": 0
+  },
+  "mutations": {
+    "c11_asan_ubsan_killed": 28,
+    "c11_o3_pedantic_killed": 28,
+    "kill_rate_percent": 100,
+    "python_i_o_b_killed": 28,
+    "total": 28
+  },
+  "parity": {
+    "certificate_sha256": "138721bb44b39da0f642ac34d194365987c4017d3fb3a0ba1cf00fb36cd216ec",
+    "five_way_byte_identical": true,
+    "runners": [
+      "python_I_B",
+      "python_I_O_B",
+      "python_I_B_Werror",
+      "c11_O3_pedantic",
+      "c11_asan_ubsan"
+    ],
+    "stderr_bytes_total": 0,
+    "suite_input_sha256": "39ec946d56a3cb3e2ef2a886872ecd12ad4e2de0f2dc02bf6c7819612c7099e3",
+    "verify_line": "verified summary roots=12 exact_roots=5 cases=94 safe=67 violation=26 unresolved=1 interior_cav=1 sha256=138721bb44b39da0f642ac34d194365987c4017d3fb3a0ba1cf00fb36cd216ec"
+  },
+  "root_regression": {
+    "checked": true,
+    "root_unittest": "pass",
+    "root_verify": "pass"
+  },
+  "schema_version": 1,
+  "scope_classification": "exact_mathematical_and_computational_model_certificate",
+  "study": "exact-sqrt-enclosure",
+  "suite_counts": {
+    "cases": 94,
+    "exact_roots": 5,
+    "interior_cavitation_witnesses": 1,
+    "random_safe_controls": 60,
+    "random_violation_controls": 16,
+    "roots": 12,
+    "safe": 67,
+    "unresolved": 1,
+    "violation": 26
+  }
+}
