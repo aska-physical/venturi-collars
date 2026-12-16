@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- **`studies/venturi-physical-operators/`:** exact-$\mathbb{Q}$ collar operators for stall-reattach porpoising with a physical floor clamp (including a floor-at-or-below-stall control), coprime rotor–stator anti-resonance, multi-stage cubic loss optimality with exact perturbation penalties and the per-stage overhead knee, Whitcomb waist-matching curvature energy, Betz `16/27` extraction with the `a = 2/3` evaluation explicitly outside the momentum-theory validity range, Hadamard-4 cavitation shroud, and a `dock#8` receiving-side collar gate with six planted gate faults fed from the computed results plus a division-by-zero guard. `MODEL`/`CHECKER` only; no hardware measurements.
+
 ## [1.1.0] - 2026-11-25
 ### Fixed
 - **Dimensionless supercritical Hopf amplitude (`supercritical_vel_factor`):** Removed the unexplained dimensional `+ 6.0` (`m^2/s^2`) constant from the flutter velocity denominator (replacing it with explicit optional `U_sat_m_s = 0.0` default). At `1.8 m/s` turndown, model output moves from `1.341 mm` / `0.1040 mW` to `1.991 mm` / `0.2291 mW` (conditioned on the uncalibrated `0.0026 m` amplitude prefactor in `verify.py:249`, confirming legacy `0.4539x` power distortion); `4.0` and `6.0 m/s` remain mechanically amplitude-limited at `4.0 mm` (`0.9244 mW`, `11.55x` margin).
