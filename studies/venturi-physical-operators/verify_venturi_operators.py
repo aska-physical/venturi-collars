@@ -44,46 +44,59 @@ def q_abs(q: Fraction) -> Fraction:
 def verify_venturi_porpoise_clamp() -> dict:
     """Discrete Venturi stall-reattach 2-cycle oscillation vs physical floor clamp."""
     # Exact 2-cycle stall-reattach recurrence on ride/collar clearance h_t:
-    # Unclamped: h > h_stall triggers Venturi suction drop (-15), h <= h_stall stalls and rebounds (+15).
+    # h > h_stall triggers Venturi suction drop (-15), h <= h_stall stalls and rebounds (+15).
     h_stall = Fraction(10, 1)
-    h_unclamped = Fraction(20, 1)
-    unclamped_trace = [h_unclamped]
-    stalls_unclamped = 0
-    for _ in range(8):
-        if h_unclamped > h_stall:
-            h_unclamped = h_unclamped - Fraction(15, 1)
-        else:
-            stalls_unclamped = stalls_unclamped + 1
-            h_unclamped = h_unclamped + Fraction(15, 1)
-        unclamped_trace.append(h_unclamped)
 
-    amp_unclamped = max(unclamped_trace) - min(unclamped_trace)
+    def _run(h0: Fraction, h_floor: Fraction | None, steps: int = 8) -> tuple[list, int, int]:
+        h = h0
+        trace = [h]
+        stalls = 0
+        clamps = 0
+        for _ in range(steps):
+            if h > h_stall:
+                nxt = h - Fraction(15, 1)
+                if h_floor is not None and nxt < h_floor:
+                    nxt = h_floor
+                    clamps = clamps + 1
+                h = nxt
+            else:
+                stalls = stalls + 1
+                h = h + Fraction(15, 1)
+            trace.append(h)
+        return trace, stalls, clamps
 
-    # Physical floor clamp h >= h_min = 12 > h_stall keeps flow attached with 0/1 oscillation amplitude
-    h_floor = Fraction(12, 1)
-    h_clamped = Fraction(12, 1)
-    clamped_trace = [h_clamped]
-    stalls_clamped = 0
-    for _ in range(8):
-        if h_clamped > h_stall:
-            nxt = h_clamped - Fraction(15, 1)
-            h_clamped = h_floor if nxt < h_floor else nxt
-        else:
-            stalls_clamped = stalls_clamped + 1
-            h_clamped = h_clamped + Fraction(15, 1)
-        clamped_trace.append(h_clamped)
+    def _amp(trace: list) -> Fraction:
+        return max(trace) - min(trace)
 
-    amp_clamped = max(clamped_trace) - min(clamped_trace)
+    # Both clamped runs start from the same h = 20 as the unclamped one, so the
+    # trace actually reaches the clamp instead of starting inside it.
+    unclamped_trace, stalls_unclamped, _ = _run(Fraction(20, 1), None)
+    clamped_trace, stalls_clamped, clamps_clamped = _run(Fraction(20, 1), Fraction(12, 1))
+    # Control: a floor at or below h_stall cannot suppress the limit cycle.
+    low_trace, stalls_low, clamps_low = _run(Fraction(20, 1), Fraction(8, 1))
+
+    amp_unclamped = _amp(unclamped_trace)
+    amp_clamped_trace = _amp(clamped_trace)
+    amp_clamped_settled = _amp(clamped_trace[1:])
+    amp_low = _amp(low_trace)
     return {
         "amp_unclamped_exact": q_str(amp_unclamped),
-        "amp_clamped_exact": q_str(amp_clamped),
         "stalls_unclamped": stalls_unclamped,
+        "clamps_clamped": clamps_clamped,
         "stalls_clamped": stalls_clamped,
+        "amp_clamped_trace_exact": q_str(amp_clamped_trace),
+        "amp_clamped_settled_exact": q_str(amp_clamped_settled),
+        "clamps_low_floor": clamps_low,
+        "stalls_low_floor": stalls_low,
+        "amp_low_floor_exact": q_str(amp_low),
         "porpoise_separation_ok": (
             amp_unclamped == Fraction(15, 1)
-            and amp_clamped == Fraction(0, 1)
             and stalls_unclamped == 4
+            and clamps_clamped >= 1
             and stalls_clamped == 0
+            and amp_clamped_settled == Fraction(0, 1)
+            and amp_low == Fraction(15, 1)
+            and stalls_low == 4
         ),
     }
 
@@ -111,6 +124,7 @@ def verify_coprime_blade_antiresonance() -> dict:
         "all_resonant_pairs_collapse": all_resonant_full,
         "amp_drop_7_11_vs_8_8_exact": q_str(amp_ratio),
         "power_drop_7_11_vs_8_8_exact": q_str(power_ratio),
+        "resonant_pair_gcd": math.gcd(8, 8),
         "coprime_separation_ok": (
             all_coprime_unit
             and all_resonant_full
@@ -121,19 +135,28 @@ def verify_coprime_blade_antiresonance() -> dict:
 
 
 def verify_oswatitsch_and_whitcomb() -> dict:
-    """Exact Oswatitsch 1/N^2 multi-stage pressure recovery, overhead knee, and Whitcomb smoothness."""
+    """Exact multi-stage loss optimality and Whitcomb waist matching."""
+    # Per-stage loss model: a fixed total pressure drop 1 split into stages
+    # p_1..p_N (sum p_i = 1) loses l(p) = sum_i p_i^3. The equal split is optimal:
+    # for a two-stage perturbation (+d, -d) the exact penalty is 6 d^2 / N.
     stage_rows = []
-    all_zero_res = True
+    equal_split_optimal = True
     for n in (1, 2, 4, 8, 16):
-        step = Fraction(1, n)
-        cubic = Fraction(n, 1) * step * step * step
-        quad = Fraction(n, 1) * step * step
-        if cubic != Fraction(1, n * n) or quad != Fraction(1, n):
-            all_zero_res = False
+        eq = Fraction(1, n)
+        base = Fraction(n, 1) * eq * eq * eq
+        penalties = []
+        for d in (Fraction(1, 10), Fraction(1, 100), Fraction(1, 1000)):
+            if n == 1:
+                continue
+            perturbed = (eq + d) ** 3 + (eq - d) ** 3 + Fraction(n - 2, 1) * eq ** 3
+            exact_penalty = Fraction(6, 1) * d * d / n
+            if perturbed != base + exact_penalty or perturbed <= base:
+                equal_split_optimal = False
+            penalties.append(q_str(perturbed - base))
         stage_rows.append({
             "n_stages": n,
-            "cubic_loss_exact": q_str(cubic),
-            "quadratic_loss_exact": q_str(quad),
+            "equal_cubic_loss_exact": q_str(base),
+            "perturbation_penalties_exact": penalties,
         })
 
     # Unequal split (3/4, 1/4) vs equal (1/2, 1/2)
@@ -146,28 +169,42 @@ def verify_oswatitsch_and_whitcomb() -> dict:
     cost_n6 = Fraction(1, 36) + Fraction(6, 1) * c0
     cost_n16 = Fraction(1, 256) + Fraction(16, 1) * c0
 
-    # Whitcomb area-rule discrete 2nd-difference curvature energy across collar throat stations
+    # Whitcomb area-rule discrete 2nd-difference curvature energy across collar throat stations.
+    # The unwaisted area is base + bump; a waist profile w is subtracted from it.
     base_area = (10, 12, 14, 16, 18, 20, 22)
     bump = (0, 0, 2, 5, 2, 0, 0)
 
-    def _curv(seq: tuple[int, ...]) -> Fraction:
+    def _curv(seq) -> Fraction:
         acc = Fraction(0, 1)
         idx = 1
         while idx < len(seq) - 1:
-            d2 = Fraction(seq[idx + 1] - 2 * seq[idx] + seq[idx - 1], 1)
+            d2 = Fraction(seq[idx + 1]) - 2 * Fraction(seq[idx]) + Fraction(seq[idx - 1])
             acc = acc + d2 * d2
             idx = idx + 1
         return acc
 
     unwaisted = tuple(base_area[i] + bump[i] for i in range(len(base_area)))
-    waisted_total = tuple((base_area[i] - bump[i]) + bump[i] for i in range(len(base_area)))
-    j_base = _curv(base_area)
+
+    def _waisted(lam: Fraction):
+        return tuple(Fraction(base_area[i] + bump[i]) - lam * bump[i] for i in range(len(base_area)))
+
     j_unwaisted = _curv(unwaisted)
-    j_waisted = _curv(waisted_total)
+    waist_rows = []
+    unique_zero = True
+    for lam in (Fraction(0, 1), Fraction(1, 2), Fraction(3, 4), Fraction(1, 1), Fraction(5, 4)):
+        j = _curv(_waisted(lam))
+        expected = j_unwaisted * (1 - lam) * (1 - lam)
+        if j != expected:
+            unique_zero = False
+        if (j == 0) != (lam == 1):
+            unique_zero = False
+        waist_rows.append({"waist_fraction_exact": q_str(lam), "curvature_exact": q_str(j)})
+    j_waisted = _curv(_waisted(Fraction(1, 1)))
+    j_partial = _curv(_waisted(Fraction(3, 4)))
 
     return {
         "stage_rows": stage_rows,
-        "oswatitsch_zero_residual_ok": all_zero_res,
+        "equal_split_optimal_all_n": equal_split_optimal,
         "skew_loss_exact": q_str(skew),
         "equal_loss_exact": q_str(equal),
         "skew_penalty_exact": q_str(skew_ratio),
@@ -176,19 +213,19 @@ def verify_oswatitsch_and_whitcomb() -> dict:
         "overhead_knee_inversion_ok": cost_n16 > cost_n6,
         "whitcomb_unwaisted_exact": q_str(j_unwaisted),
         "whitcomb_waisted_exact": q_str(j_waisted),
-        "whitcomb_annihilation_ok": (
-            j_base == Fraction(0, 1)
-            and j_unwaisted == Fraction(46, 1)
-            and j_waisted == Fraction(0, 1)
-        ),
+        "whitcomb_partial_waist_exact": q_str(j_partial),
+        "whitcomb_waist_rows": waist_rows,
+        "whitcomb_unique_zero_ok": unique_zero,
         "all_ok": (
-            all_zero_res
+            equal_split_optimal
             and skew == Fraction(7, 16)
             and equal == Fraction(1, 4)
             and skew_ratio == Fraction(7, 4)
             and cost_n16 > cost_n6
             and j_unwaisted == Fraction(46, 1)
             and j_waisted == Fraction(0, 1)
+            and j_partial == Fraction(23, 8)
+            and unique_zero
         ),
     }
 
@@ -214,7 +251,9 @@ def verify_betz_extraction_and_choking() -> dict:
         elif cp == max_cp:
             max_pts.append(a)
 
-    # Choking at a = 2/3 -> C_p = 8/27 (50% of Betz ceiling)
+    # At a = 2/3 the C_p formula gives 8/27, but simple momentum theory is only
+    # valid for a <= 1/2 (turbulent-wake / vortex-ring states above), so this is
+    # an evaluation outside the validity range, not a physical "choking" result.
     a_choke = Fraction(2, 3)
     cp_choke = Fraction(4, 1) * a_choke * (Fraction(1, 1) - a_choke) ** 2
     # Unphysical domain control a = 2 -> C_p = 8/1 > 16/27 (proving 4 - 3a >= 0 is necessary)
@@ -226,7 +265,8 @@ def verify_betz_extraction_and_choking() -> dict:
         "identity_all_97_ok": identity_all_ok,
         "betz_max_cp_exact": q_str(max_cp),
         "betz_unique_argmax_exact": q_str(max_pts[0]) if len(max_pts) == 1 else "NON_UNIQUE",
-        "choke_cp_at_2_3_exact": q_str(cp_choke),
+        "cp_at_2_3_outside_validity_exact": q_str(cp_choke),
+        "induction_at_outside_validity_exact": q_str(a_choke),
         "unphysical_cp_at_2_exact": q_str(cp_unphys),
         "betz_all_ok": (
             identity_all_ok
@@ -290,35 +330,40 @@ def evaluate_collar_gate(
     }
 
 
-def verify_planted_controls() -> dict:
-    good = evaluate_collar_gate(
-        porpoise_amp=Fraction(0, 1),
-        blade_gcd=1,
-        whitcomb_curvature=Fraction(0, 1),
-        induction_a=Fraction(1, 3),
-        cavitation_margin=10,
+def verify_planted_controls(porp: dict, cop: dict, osw: dict, betz: dict, cav: dict) -> dict:
+    """`dock#8` receiving-side exact-Q collar gate, with inputs taken from the checks above."""
+    nominal = evaluate_collar_gate(
+        porpoise_amp=Fraction(porp["amp_clamped_settled_exact"]),
+        blade_gcd=math.gcd(7, 11),
+        whitcomb_curvature=Fraction(osw["whitcomb_waisted_exact"]),
+        induction_a=Fraction(betz["betz_unique_argmax_exact"]),
+        cavitation_margin=int(cav["cav_margin_shroud"]),
     )
     controls = [
-        ("unclamped_porpoise", evaluate_collar_gate(porpoise_amp=Fraction(15, 1), blade_gcd=1, whitcomb_curvature=Fraction(0, 1), induction_a=Fraction(1, 3), cavitation_margin=10), "PORPOISE_LIMIT_CYCLE_UNCLAMPED"),
-        ("resonant_8_8_blades", evaluate_collar_gate(porpoise_amp=Fraction(0, 1), blade_gcd=8, whitcomb_curvature=Fraction(0, 1), induction_a=Fraction(1, 3), cavitation_margin=10), "NON_COPRIME_TONAL_RESONANCE"),
-        ("unwaisted_throat", evaluate_collar_gate(porpoise_amp=Fraction(0, 1), blade_gcd=1, whitcomb_curvature=Fraction(46, 1), induction_a=Fraction(1, 3), cavitation_margin=10), "NONZERO_WHITCOMB_THROAT_CURVATURE"),
-        ("choked_induction_2_3", evaluate_collar_gate(porpoise_amp=Fraction(0, 1), blade_gcd=1, whitcomb_curvature=Fraction(0, 1), induction_a=Fraction(2, 3), cavitation_margin=10), "INDUCTION_OUTSIDE_UNCONGESTED_DOMAIN"),
-        ("unshrouded_cavitation", evaluate_collar_gate(porpoise_amp=Fraction(0, 1), blade_gcd=1, whitcomb_curvature=Fraction(0, 1), induction_a=Fraction(1, 3), cavitation_margin=-2), "CAVITATION_MARGIN_NONPOSITIVE"),
+        ("unclamped_porpoise", evaluate_collar_gate(porpoise_amp=Fraction(porp["amp_unclamped_exact"]), blade_gcd=1, whitcomb_curvature=Fraction(0, 1), induction_a=Fraction(1, 3), cavitation_margin=10), "PORPOISE_LIMIT_CYCLE_UNCLAMPED"),
+        ("resonant_8_8_blades", evaluate_collar_gate(porpoise_amp=Fraction(0, 1), blade_gcd=int(cop["resonant_pair_gcd"]), whitcomb_curvature=Fraction(0, 1), induction_a=Fraction(1, 3), cavitation_margin=10), "NON_COPRIME_TONAL_RESONANCE"),
+        ("unwaisted_throat", evaluate_collar_gate(porpoise_amp=Fraction(0, 1), blade_gcd=1, whitcomb_curvature=Fraction(osw["whitcomb_unwaisted_exact"]), induction_a=Fraction(1, 3), cavitation_margin=10), "NONZERO_WHITCOMB_THROAT_CURVATURE"),
+        ("induction_outside_validity_2_3", evaluate_collar_gate(porpoise_amp=Fraction(0, 1), blade_gcd=1, whitcomb_curvature=Fraction(0, 1), induction_a=Fraction(betz["induction_at_outside_validity_exact"]), cavitation_margin=10), "INDUCTION_OUTSIDE_UNCONGESTED_DOMAIN"),
+        ("zero_induction", evaluate_collar_gate(porpoise_amp=Fraction(0, 1), blade_gcd=1, whitcomb_curvature=Fraction(0, 1), induction_a=Fraction(0, 1), cavitation_margin=10), "INDUCTION_OUTSIDE_UNCONGESTED_DOMAIN"),
+        ("unshrouded_cavitation", evaluate_collar_gate(porpoise_amp=Fraction(0, 1), blade_gcd=1, whitcomb_curvature=Fraction(0, 1), induction_a=Fraction(1, 3), cavitation_margin=int(cav["cav_margin_raw"])), "CAVITATION_MARGIN_NONPOSITIVE"),
     ]
     rejected = 0
     for _name, gate, expected_code in controls:
         if (not gate["passed"]) and (expected_code in gate["failed_reasons"]):
             rejected = rejected + 1
-    # 6th control: exact division by zero fails closed
+    # Separate from the gate controls: exact division by zero fails closed.
+    arithmetic_guard = False
     try:
         q_div(Fraction(1, 1), Fraction(0, 1))
     except ZeroDivisionError:
-        rejected = rejected + 1
+        arithmetic_guard = True
 
     return {
-        "nominal_gate_passed": good["passed"],
-        "planted_faults_rejected": rejected,
-        "all_6_controls_ok": good["passed"] and rejected == 6,
+        "nominal_gate_passed": nominal["passed"],
+        "gate_faults_rejected": rejected,
+        "gate_faults_total": len(controls),
+        "arithmetic_guard_rejected": arithmetic_guard,
+        "all_controls_ok": nominal["passed"] and rejected == len(controls) and arithmetic_guard,
     }
 
 
@@ -328,14 +373,14 @@ def run_all_checks() -> dict:
     osw = verify_oswatitsch_and_whitcomb()
     betz = verify_betz_extraction_and_choking()
     cav = verify_had4_cavitation_shroud()
-    ctrl = verify_planted_controls()
+    ctrl = verify_planted_controls(porp, cop, osw, betz, cav)
     overall = (
         porp["porpoise_separation_ok"]
         and cop["coprime_separation_ok"]
         and osw["all_ok"]
         and betz["betz_all_ok"]
         and cav["cavitation_cured_ok"]
-        and ctrl["all_6_controls_ok"]
+        and ctrl["all_controls_ok"]
     )
     return {
         "schema": "venturi_collars.physical_operators.v1",

@@ -25,7 +25,9 @@ class TestVenturiPhysicalOperators(unittest.TestCase):
         p = vvo.verify_venturi_porpoise_clamp()
         self.assertTrue(p["porpoise_separation_ok"])
         self.assertEqual(p["amp_unclamped_exact"], "15/1")
-        self.assertEqual(p["amp_clamped_exact"], "0/1")
+        self.assertEqual(p["amp_clamped_settled_exact"], "0/1")
+        self.assertGreaterEqual(p["clamps_clamped"], 1)
+        self.assertEqual(p["amp_low_floor_exact"], "15/1")
 
         c = vvo.verify_coprime_blade_antiresonance()
         self.assertTrue(c["coprime_separation_ok"])
@@ -42,7 +44,7 @@ class TestVenturiPhysicalOperators(unittest.TestCase):
         b = vvo.verify_betz_extraction_and_choking()
         self.assertTrue(b["betz_all_ok"])
         self.assertEqual(b["betz_max_cp_exact"], "16/27")
-        self.assertEqual(b["choke_cp_at_2_3_exact"], "8/27")
+        self.assertEqual(b["cp_at_2_3_outside_validity_exact"], "8/27")
 
         cav = vvo.verify_had4_cavitation_shroud()
         self.assertTrue(cav["cavitation_cured_ok"])
@@ -50,9 +52,16 @@ class TestVenturiPhysicalOperators(unittest.TestCase):
         self.assertEqual(cav["cav_margin_shroud"], 10)
 
     def test_receiving_gate_controls(self) -> None:
-        g = vvo.verify_planted_controls()
-        self.assertTrue(g["all_6_controls_ok"])
-        self.assertEqual(g["planted_faults_rejected"], 6)
+        g = vvo.verify_planted_controls(
+            vvo.verify_venturi_porpoise_clamp(),
+            vvo.verify_coprime_blade_antiresonance(),
+            vvo.verify_oswatitsch_and_whitcomb(),
+            vvo.verify_betz_extraction_and_choking(),
+            vvo.verify_had4_cavitation_shroud(),
+        )
+        self.assertTrue(g["all_controls_ok"])
+        self.assertEqual(g["gate_faults_rejected"], 6)
+        self.assertTrue(g["arithmetic_guard_rejected"])
 
 
 if __name__ == "__main__":
