@@ -1,5 +1,5 @@
 {
-  "certificate_version": "1.1.0",
+  "certificate_version": "1.2.0",
   "duct_geometry": {
     "diam_mm": 200,
     "diffuser_half_angle_deg": 7.0,
@@ -100,6 +100,10 @@
     {
       "control": "incompressible_model_accepts_high_mach_choked_throat",
       "rejected": true
+    },
+    {
+      "control": "carbon_core_is_the_main_bending_spring_of_the_reed",
+      "rejected": true
     }
   ],
   "physical_hardening_diagnostics": {
@@ -112,7 +116,39 @@
     "incompressible_mach_limit": 0.3,
     "turndown_1p8ms_legacy_plus6_power_ratio": 0.4539
   },
+  "power_setting_assumptions": {
+    "P_total_at_4ms_if_onset_prefactor_2p1_mW": 0.236,
+    "assumed_R_coil_ohm": 42.0,
+    "assumed_amplitude_prefactor_mm": 2.6,
+    "assumed_k_em_Wb_m": 1.85,
+    "assumed_onset_prefactor": 0.95,
+    "assumed_tip_stop_mm": 4.0,
+    "coil_damping_ratio_at_matched_load_not_in_model": 1.15,
+    "coil_share_of_power_at_4ms": 0.97,
+    "onset_prefactor_above_which_1p8ms_gives_zero": 1.197,
+    "tip_amp_without_stop_at_4ms_mm": 6.8
+  },
   "pure_pvdf_4ms_negative_finding_mW": 0.0476,
+  "reed_bending_stiffness_split": {
+    "EI_carbon_core_uN_m2": 10.183,
+    "EI_pvdf_films_uN_m2": 58.258,
+    "E_core_pm30_edges_free_GPa": 58.9,
+    "E_core_pm30_edges_held_GPa": 194.8,
+    "E_core_used_GPa": 95.0,
+    "E_pvdf_below_which_core_carries_half_GPa": 0.489,
+    "E_pvdf_used_GPa": 2.8,
+    "carbon_share_of_EI": 0.1488,
+    "carbon_share_of_EI_all_fibers_along_reed": 0.3834,
+    "carbon_share_of_EI_edges_free": 0.0977,
+    "carbon_share_of_EI_edges_held": 0.2638,
+    "film_stiffness_core_U_crit_throat_m_s": 2.065,
+    "film_stiffness_core_coil_power_ratio_at_1p8ms": 1.246,
+    "film_stiffness_core_coil_power_ratio_at_tip_stop": 0.856,
+    "film_stiffness_core_f_Hz": 4.92,
+    "peak_carbon_strain_at_tip_stop_pct": 0.005,
+    "peak_pvdf_surface_strain_at_tip_stop_pct": 0.0292,
+    "pvdf_thickness_per_side_um": 84.0
+  },
   "repository": "aska-physical/venturi-collars",
   "telemetry_power_margin_at_4ms_x": 11.55
 }
