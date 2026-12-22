@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic Venturi fluid-loss + Pure PVDF vs. M55J/PCB-Coil Hybrid aeroelastic harvester verifier for aska-physical/venturi-collars (v1.1.0)."""
+"""Deterministic Venturi fluid-loss + Pure PVDF vs. M55J/PCB-Coil Hybrid aeroelastic harvester verifier for aska-physical/venturi-collars (v1.2.0)."""
 
 from __future__ import annotations
 
@@ -24,6 +24,14 @@ R_AIR_J_KG_K = 287.05
 T_AIR_K = 293.15
 A_SOUND_M_S = math.sqrt(GAMMA_AIR * R_AIR_J_KG_K * T_AIR_K)
 MAX_INCOMPRESSIBLE_MACH = 0.30
+
+REED_L_M, REED_W_M = 0.070, 0.030
+# Reed section: 35 um [+-30] M55J core with one PVDF-TrFE stack on EACH face (3 plies x 28 um = 84 um per side).
+T_CORE_M, T_PVDF_SIDE_M = 35e-6, 84e-6
+E_CORE_PA, E_PVDF_PA = 95.0e9, 2.8e9
+# Typed-in, not derived and not measured: onset prefactor, amplitude prefactor, and tip stop.
+ONSET_PREFACTOR = 0.95
+AMP_PREFACTOR_M, TIP_STOP_M = 0.0026, 0.0040
 
 
 class CheckFailure(RuntimeError):
@@ -197,6 +205,52 @@ def supercritical_vel_factor(
     return strict_finite(math.sqrt((u_t_sq - u_c_sq) / denom), "vel_factor", non_negative=True)
 
 
+def angle_ply_modulus_bounds(theta_deg: float) -> tuple[float, float]:
+    """Axial modulus of a balanced M55J [+-theta] laminate: (edges free to contract, edges held).
+
+    E1 = 338 GPa is Toray's 60% fiber-volume composite value; E2, G12 and nu12 are typical values, not from
+    that sheet. Bending-twisting coupling is left out.
+    """
+    E1, E2, G12, nu12 = 338.0e9, 6.4e9, 4.4e9, 0.28
+    th = math.radians(strict_finite(theta_deg, "theta_deg", non_negative=True))
+    c2, s2 = math.cos(th) ** 2, math.sin(th) ** 2
+    d = 1.0 - nu12 * nu12 * E2 / E1
+    q11, q22, q12 = E1 / d, E2 / d, nu12 * E2 / d
+    qb11 = q11 * c2 * c2 + 2.0 * (q12 + 2.0 * G12) * s2 * c2 + q22 * s2 * s2
+    qb22 = q11 * s2 * s2 + 2.0 * (q12 + 2.0 * G12) * s2 * c2 + q22 * c2 * c2
+    qb12 = (q11 + q22 - 4.0 * G12) * s2 * c2 + q12 * (s2 * s2 + c2 * c2)
+    return qb11 - qb12 * qb12 / qb22, qb11
+
+
+def reed_section(E_core_Pa: float = E_CORE_PA, m_tip_kg: float = 0.0) -> dict[str, float]:
+    """Bending stiffness split (N m^2), first-mode frequency (rad/s) and onset speed (m/s) of one reed."""
+    I_core = REED_W_M * (T_CORE_M**3) / 12.0
+    I_pvdf = 2.0 * REED_W_M * ((T_PVDF_SIDE_M**3) / 12.0 + T_PVDF_SIDE_M * ((0.5 * T_CORE_M + 0.5 * T_PVDF_SIDE_M) ** 2))
+    EI_core, EI_pvdf = E_core_Pa * I_core, E_PVDF_PA * I_pvdf
+    D_bend = EI_core + EI_pvdf
+    rho_c, rho_p = 1626.0, 1780.0
+    m_eff_L = REED_W_M * (rho_c * T_CORE_M + 2.0 * rho_p * T_PVDF_SIDE_M) + (m_tip_kg / (0.24 * REED_L_M))
+    return {
+        "EI_core": EI_core,
+        "EI_pvdf": EI_pvdf,
+        "core_share": EI_core / D_bend,
+        "omega_1": (1.875104**2 / (REED_L_M**2)) * math.sqrt(D_bend / m_eff_L),
+        "m_modal_kg": 0.24 * REED_L_M * m_eff_L,
+        "U_crit": ONSET_PREFACTOR * math.sqrt(D_bend / (RHO_AIR_KG_M3 * REED_W_M * (REED_L_M**3))),
+    }
+
+
+def tip_mass_kg(hybrid_em_coil: bool) -> float:
+    return 0.00035 if hybrid_em_amp_enabled(hybrid_em_coil) else 0.0
+
+
+def coil_inputs() -> tuple[float, float]:
+    """Assumed coil constant (Wb/m) and coil resistance (ohm); neither is derived from a coil or magnet."""
+    k_em = 1.85
+    R_coil = 42.0
+    return k_em, R_coil
+
+
 def evaluate_venturi_collar(
     duct_diam_m: float,
     area_ratio_beta: float,
@@ -229,8 +283,7 @@ def evaluate_venturi_collar(
 
     K_venturi, diffuser_stall_factor = compute_venturi_loss_coeff(area_ratio_beta, diffuser_half_angle_deg)
 
-    reed_L_m, reed_W_m = 0.070, 0.030
-    t_cfrp_m, t_pvdf_tot = 35e-6, 84e-6
+    reed_L_m, reed_W_m = REED_L_M, REED_W_M
     A_reeds_proj = num_reeds * reed_W_m * 0.0035
     dP_reed_Pa = strict_finite(
         0.5 * rho_air * strict_finite_pow(U_throat, 2.0, "U_throat_sq") * 0.90 * (A_reeds_proj / (area_ratio_beta * A_duct)),
@@ -240,17 +293,9 @@ def evaluate_venturi_collar(
     dP_total_Pa = strict_finite(K_venturi * q_duct + dP_reed_Pa, "dP_total_Pa", non_negative=True)
     P_fluid_W = strict_finite(Q_m3_s * dP_total_Pa, "P_fluid_W", non_negative=True)
 
-    E_c, E_p = 95.0e9, 2.8e9
-    rho_c, rho_p = 1626.0, 1780.0
-    I_core = reed_W_m * (t_cfrp_m**3) / 12.0
-    I_pvdf = 2.0 * reed_W_m * ((t_pvdf_tot**3) / 12.0 + t_pvdf_tot * ((0.5 * t_cfrp_m + 0.5 * t_pvdf_tot) ** 2))
-    D_bend = E_c * I_core + E_p * I_pvdf
-    m_tip = 0.00035 if hybrid_em_amp_enabled(hybrid_em_coil) else 0.0
-    m_eff_L = reed_W_m * (rho_c * t_cfrp_m + 2.0 * rho_p * t_pvdf_tot) + (m_tip / (0.24 * reed_L_m))
-
-    omega_1 = (1.875104**2 / (reed_L_m**2)) * math.sqrt(D_bend / m_eff_L)
+    reed = reed_section(m_tip_kg=tip_mass_kg(hybrid_em_coil))
+    omega_1, U_crit_throat = reed["omega_1"], reed["U_crit"]
     f_flutter_Hz = omega_1 / (2.0 * math.pi)
-    U_crit_throat = 0.95 * math.sqrt(D_bend / (rho_air * reed_W_m * (reed_L_m**3)))
 
     if U_throat <= U_crit_throat:
         return {
@@ -270,22 +315,21 @@ def evaluate_venturi_collar(
         }
 
     vel_factor = supercritical_vel_factor(U_throat, U_crit_throat, U_sat_m_s=U_sat_m_s)
-    tip_amp_m = strict_finite_min(0.0040, 0.0026 * vel_factor, "tip_amp_m")
-    y_max = 0.5 * t_cfrp_m + t_pvdf_tot
+    tip_amp_m = strict_finite_min(TIP_STOP_M, AMP_PREFACTOR_M * vel_factor, "tip_amp_m")
+    y_max = 0.5 * T_CORE_M + T_PVDF_SIDE_M  # outer PVDF face; the carbon itself only reaches 0.5 * T_CORE_M
     peak_strain = 3.52 * tip_amp_m * y_max / (reed_L_m**2)
     eps_rms = 0.55 * peak_strain
 
     d31, eps_0, eps_r = 23.0e-12, 8.854187817e-12, 12.0
     C_p = 6.0 * eps_r * eps_0 * (reed_L_m * reed_W_m) / 28e-6
     R_opt = 1.0 / (omega_1 * C_p)
-    I_rms = omega_1 * d31 * E_p * eps_rms * (6.0 * reed_L_m * reed_W_m)
+    I_rms = omega_1 * d31 * E_PVDF_PA * eps_rms * (6.0 * reed_L_m * reed_W_m)
     P_piezo_mW = num_reeds * (0.78 * 0.5 * (I_rms**2) * R_opt) * 1e3
 
     P_em_mW = 0.0
     if hybrid_em_coil:
         v_tip_rms = (omega_1 * tip_amp_m) / math.sqrt(2.0)
-        k_em = 1.85
-        R_coil = 42.0
+        k_em, R_coil = coil_inputs()
         P_em_per_reed_W = 0.82 * ((k_em * v_tip_rms) ** 2) / (4.0 * R_coil)
         P_em_mW = num_reeds * P_em_per_reed_W * 1e3
 
@@ -317,6 +361,54 @@ def hybrid_em_amp_enabled(flag: bool) -> bool:
     return flag
 
 
+def reed_and_power_diagnostics(sweep_hybrid: list[dict[str, float]]) -> tuple[dict[str, float], dict[str, float]]:
+    """What the carbon core contributes to the reed, and which assumed inputs set the power."""
+    reed = reed_section(m_tip_kg=tip_mass_kg(True))
+    soft = reed_section(E_core_Pa=E_PVDF_PA, m_tip_kg=tip_mass_kg(True))
+    E_free, E_held = angle_ply_modulus_bounds(30.0)
+    E_along_fiber = angle_ply_modulus_bounds(0.0)[0]
+    y_max = 0.5 * T_CORE_M + T_PVDF_SIDE_M
+    u_t_18, u_t_40 = 1.8 / 0.64, 4.0 / 0.64
+    amp_ratio_18 = supercritical_vel_factor(u_t_18, soft["U_crit"]) / supercritical_vel_factor(u_t_18, reed["U_crit"])
+    freq_ratio = soft["omega_1"] / reed["omega_1"]
+    k_em, R_coil = coil_inputs()
+    # Kim et al. (2013) measured onset at U*sqrt(rho*L^3/B) = 2.1 for an inverted flag of height/length 1.1.
+    amp_40_at_2p1 = strict_finite_min(TIP_STOP_M, AMP_PREFACTOR_M * supercritical_vel_factor(u_t_40, reed["U_crit"] * 2.1 / ONSET_PREFACTOR), "amp_40_at_2p1")
+    section = {
+        "pvdf_thickness_per_side_um": round(T_PVDF_SIDE_M * 1e6, 3),
+        "EI_carbon_core_uN_m2": round(reed["EI_core"] * 1e6, 3),
+        "EI_pvdf_films_uN_m2": round(reed["EI_pvdf"] * 1e6, 3),
+        "carbon_share_of_EI": round(reed["core_share"], 4),
+        "E_core_used_GPa": round(E_CORE_PA / 1e9, 1),
+        "E_core_pm30_edges_free_GPa": round(E_free / 1e9, 1),
+        "E_core_pm30_edges_held_GPa": round(E_held / 1e9, 1),
+        "carbon_share_of_EI_edges_free": round(reed_section(E_core_Pa=E_free)["core_share"], 4),
+        "carbon_share_of_EI_edges_held": round(reed_section(E_core_Pa=E_held)["core_share"], 4),
+        "carbon_share_of_EI_all_fibers_along_reed": round(reed_section(E_core_Pa=E_along_fiber)["core_share"], 4),
+        "E_pvdf_used_GPa": round(E_PVDF_PA / 1e9, 1),
+        "E_pvdf_below_which_core_carries_half_GPa": round(E_PVDF_PA * reed["EI_core"] / reed["EI_pvdf"] / 1e9, 3),
+        "peak_carbon_strain_at_tip_stop_pct": round(3.52 * TIP_STOP_M * 0.5 * T_CORE_M / (REED_L_M**2) * 100.0, 4),
+        "peak_pvdf_surface_strain_at_tip_stop_pct": round(3.52 * TIP_STOP_M * y_max / (REED_L_M**2) * 100.0, 4),
+        "film_stiffness_core_U_crit_throat_m_s": round(soft["U_crit"], 3),
+        "film_stiffness_core_f_Hz": round(soft["omega_1"] / (2.0 * math.pi), 2),
+        "film_stiffness_core_coil_power_ratio_at_1p8ms": round((amp_ratio_18 * freq_ratio) ** 2, 3),
+        "film_stiffness_core_coil_power_ratio_at_tip_stop": round(freq_ratio**2, 3),
+    }
+    power = {
+        "assumed_onset_prefactor": ONSET_PREFACTOR,
+        "onset_prefactor_above_which_1p8ms_gives_zero": round(ONSET_PREFACTOR * u_t_18 / reed["U_crit"], 3),
+        "P_total_at_4ms_if_onset_prefactor_2p1_mW": round(sweep_hybrid[2]["P_total_harvested_mW"] * (amp_40_at_2p1 / (sweep_hybrid[2]["tip_amp_mm"] * 1e-3)) ** 2, 3),
+        "assumed_amplitude_prefactor_mm": AMP_PREFACTOR_M * 1e3,
+        "assumed_tip_stop_mm": TIP_STOP_M * 1e3,
+        "tip_amp_without_stop_at_4ms_mm": round(AMP_PREFACTOR_M * supercritical_vel_factor(u_t_40, reed["U_crit"]) * 1e3, 2),
+        "assumed_k_em_Wb_m": k_em,
+        "assumed_R_coil_ohm": R_coil,
+        "coil_share_of_power_at_4ms": round(1.0 - sweep_hybrid[2]["P_piezo_only_mW"] / sweep_hybrid[2]["P_total_harvested_mW"], 3),
+        "coil_damping_ratio_at_matched_load_not_in_model": round(k_em**2 / (2.0 * R_coil) / (2.0 * reed["m_modal_kg"] * reed["omega_1"]), 2),
+    }
+    return section, power
+
+
 def run_verification() -> dict[str, Any]:
     sweep_hybrid = [evaluate_venturi_collar(0.20, 0.64, 7.0, u, hybrid_em_coil=True) for u in (1.8, 2.5, 4.0, 6.0)]
     piezo_only_4ms = evaluate_venturi_collar(0.20, 0.64, 7.0, 4.0, hybrid_em_coil=False)
@@ -333,7 +425,7 @@ def run_verification() -> dict[str, Any]:
     vf_clean_18 = supercritical_vel_factor(u_t_18, u_c_18, U_sat_m_s=0.0)
     vf_legacy_plus6_18 = supercritical_vel_factor(u_t_18, u_c_18, U_sat_m_s=math.sqrt(6.0))
     legacy_plus6_power_ratio = (vf_legacy_plus6_18 / vf_clean_18) ** 2
-    expected_clean_amp_mm = strict_finite_min(0.0040, 0.0026 * vf_clean_18, "expected_clean_amp_m") * 1e3
+    expected_clean_amp_mm = strict_finite_min(TIP_STOP_M, AMP_PREFACTOR_M * vf_clean_18, "expected_clean_amp_m") * 1e3
     default_matches_dimensionless = abs(sweep_hybrid[0]["tip_amp_mm"] - expected_clean_amp_mm) <= 0.002
 
     # Confirm high-Mach choked/compressible throat (beta=0.05 at 6 m/s -> U_t=120 m/s, Ma=0.35 > 0.30) is rejected
@@ -357,6 +449,8 @@ def run_verification() -> dict[str, Any]:
         f"4.0 m/s total pressure drop {sweep_hybrid[2]['dP_total_Pa']} Pa >= 6.0 Pa limit",
     )
 
+    reed_split, power_inputs = reed_and_power_diagnostics(sweep_hybrid)
+
     controls = [
         {"control": "harvested_power_violates_first_law_fluid_work", "rejected": all(r["P_total_harvested_mW"] < 0.15 * r["P_fluid_loss_mW"] for r in sweep_hybrid)},
         {"control": "pure_pvdf_film_alone_meets_150uW_continuous_co2_node_at_4ms", "rejected": piezo_only_4ms["P_total_harvested_mW"] < sensor_demand_mW},
@@ -366,13 +460,14 @@ def run_verification() -> dict[str, Any]:
         {"control": "unexplained_plus6_denominator_preserves_turndown_harvest_within_50pct", "rejected": default_matches_dimensionless and legacy_plus6_power_ratio < 0.50},
         {"control": "stalled_15deg_diffuser_matches_7deg_minor_loss", "rejected": opt_4deg_4ms["K_venturi"] < sweep_hybrid[2]["K_venturi"] < stalled_15deg_4ms["K_venturi"] < stalled_25deg_4ms["K_venturi"] and stalled_15deg_4ms["dP_total_Pa"] > 1.5 * sweep_hybrid[2]["dP_total_Pa"]},
         {"control": "incompressible_model_accepts_high_mach_choked_throat", "rejected": high_mach_rejected and sweep_hybrid[3]["Ma_throat"] < 0.05},
+        {"control": "carbon_core_is_the_main_bending_spring_of_the_reed", "rejected": max(reed_split["carbon_share_of_EI"], reed_split["carbon_share_of_EI_all_fibers_along_reed"]) < 0.5},
     ]
     failed_controls = [c["control"] for c in controls if not c["rejected"]]
     require(not failed_controls, f"must-fail controls did not reject: {failed_controls}")
 
     return {
         "repository": "aska-physical/venturi-collars",
-        "certificate_version": "1.1.0",
+        "certificate_version": "1.2.0",
         "duct_geometry": {"diam_mm": 200, "throat_area_ratio_beta": 0.64, "diffuser_half_angle_deg": 7.0, "reeds": 6},
         "pure_pvdf_4ms_negative_finding_mW": piezo_only_4ms["P_total_harvested_mW"],
         "hybrid_cfrp_pcb_coil_sweep": sweep_hybrid,
@@ -386,6 +481,8 @@ def run_verification() -> dict[str, Any]:
             "diffuser_loss_25deg_stall_K": stalled_25deg_4ms["K_venturi"],
             "dP_15deg_stall_at_4ms_Pa": stalled_15deg_4ms["dP_total_Pa"],
         },
+        "reed_bending_stiffness_split": reed_split,
+        "power_setting_assumptions": power_inputs,
         "telemetry_power_margin_at_4ms_x": round(sweep_hybrid[2]["P_total_harvested_mW"] / sensor_demand_mW, 2),
         "must_fail_controls": controls,
     }
@@ -406,7 +503,7 @@ def main() -> int:
         return 1
     passed_controls = sum(1 for c in cert["must_fail_controls"] if c["rejected"])
     total_controls = len(cert["must_fail_controls"])
-    print(f"[PASS] venturi-collars v1.1.0 Venturi dP + Stall + Mach + PVDF negative finding + Hybrid CFRP-Coil checks ({passed_controls}/{total_controls} controls): OK")
+    print(f"[PASS] venturi-collars v1.2.0 Venturi dP + Stall + Mach + PVDF negative finding + Hybrid CFRP-Coil checks ({passed_controls}/{total_controls} controls): OK")
     return 0
 
 

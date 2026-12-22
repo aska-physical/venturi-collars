@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-bare-assert R5 physical hardening regression tests for aska-physical/venturi-collars (v1.1.0).
+"""Zero-bare-assert R5 physical hardening regression tests for aska-physical/venturi-collars (v1.2.0).
 
 Verifies:
   1. Pure dimensionless supercritical Hopf amplitude scaling (deleted v1.0.0's unexplained '+ 6.0' m^2/s^2
@@ -11,7 +11,8 @@ Verifies:
      optimum and area ratio AR=1/beta).
   3. Fail-closed incompressible throat Mach validity gate (Ma_throat <= 0.30) and overflow-safe
      strict_finite_pow guards converting extreme library OverflowErrors into CheckFailure.
-  4. Zero bare assert statements across verify.py and this test file.
+  4. Reed bending stiffness split: the PVDF films, not the M55J core, carry most of it.
+  5. Zero bare assert statements across verify.py and this test file.
 """
 
 from __future__ import annotations
@@ -158,10 +159,74 @@ class TestVenturiCollarsPhysicalHardening(unittest.TestCase):
             with self.assertRaises(verify.CheckFailure):
                 verify.evaluate_venturi_collar(*bad_call)
 
+    def test_reed_stiffness_is_mostly_pvdf_not_carbon(self) -> None:
+        cert = verify.run_verification()
+        split = cert["reed_bending_stiffness_split"]
+        # Independent route: films = solid 203 um strip minus the 35 um core slot.
+        w, tc, h = 0.030, 35e-6, 35e-6 + 2.0 * 84e-6
+        ei_core = 95.0e9 * w * tc**3 / 12.0
+        ei_films = 2.8e9 * w * (h**3 - tc**3) / 12.0
+        self.assertAlmostEqual(split["EI_carbon_core_uN_m2"], ei_core * 1e6, places=3)
+        self.assertAlmostEqual(split["EI_pvdf_films_uN_m2"], ei_films * 1e6, places=3)
+        self.assertAlmostEqual(split["carbon_share_of_EI"], ei_core / (ei_core + ei_films), places=4)
+        self.assertAlmostEqual(split["carbon_share_of_EI"], 0.1488, places=4)
+        # Even with the core at its stiffest +-30 bound the films still carry most of the bending.
+        self.assertLess(split["E_core_pm30_edges_free_GPa"], split["E_core_used_GPa"])
+        self.assertLess(split["E_core_used_GPa"], split["E_core_pm30_edges_held_GPa"])
+        self.assertAlmostEqual(split["carbon_share_of_EI_edges_free"], 0.0977, places=4)
+        self.assertAlmostEqual(split["carbon_share_of_EI_edges_held"], 0.2638, places=4)
+        ei_along = ei_core * 338.0 / 95.0
+        self.assertAlmostEqual(split["carbon_share_of_EI_all_fibers_along_reed"], ei_along / (ei_along + ei_films), places=4)
+        self.assertAlmostEqual(split["E_pvdf_below_which_core_carries_half_GPa"], 2.8 * ei_core / ei_films, places=3)
+        # The published peak strain is at the PVDF face; the carbon sees 17.5 / 101.5 of it.
+        self.assertAlmostEqual(cert["hybrid_cfrp_pcb_coil_sweep"][2]["peak_cfrp_strain_pct"], split["peak_pvdf_surface_strain_at_tip_stop_pct"], places=4)
+        self.assertAlmostEqual(split["peak_carbon_strain_at_tip_stop_pct"], 0.0292 * 17.5 / 101.5, places=4)
+
+    def test_angle_ply_bounds_limits(self) -> None:
+        free0, held0 = verify.angle_ply_modulus_bounds(0.0)
+        self.assertAlmostEqual(free0, 338.0e9, delta=1.0)
+        self.assertGreater(held0, free0)
+        self.assertAlmostEqual(verify.angle_ply_modulus_bounds(90.0)[0], 6.4e9, delta=1.0)
+        # +-45: free modulus = 4 G / (1 + G / A) with A = (Q11 + Q22 + 2 Q12) / 4
+        d = 1.0 - 0.28**2 * 6.4 / 338.0
+        a = (338.0 + 6.4 + 2.0 * 0.28 * 6.4) / d / 4.0
+        self.assertAlmostEqual(verify.angle_ply_modulus_bounds(45.0)[0] / 1e9, 4.0 * 4.4 / (1.0 + 4.4 / a), places=6)
+
+    def test_carbon_spring_control_trips_when_the_core_does_dominate(self) -> None:
+        # A 0.45 GPa film is below the 0.49 GPa break-even, so the core then carries over half of EI.
+        orig = verify.E_PVDF_PA
+        try:
+            verify.E_PVDF_PA = 0.45e9
+            with self.assertRaises(verify.CheckFailure) as ctx:
+                verify.run_verification()
+            self.assertIn("carbon_core_is_the_main_bending_spring_of_the_reed", str(ctx.exception))
+        finally:
+            verify.E_PVDF_PA = orig
+
+    def test_typed_in_power_inputs_are_recorded(self) -> None:
+        p = verify.run_verification()["power_setting_assumptions"]
+        # 1.8 m/s duct = 2.8125 m/s throat; onset reaches it at 0.95 * 2.8125 / 2.2329
+        self.assertAlmostEqual(p["onset_prefactor_above_which_1p8ms_gives_zero"], 1.197, places=3)
+        try:
+            verify.ONSET_PREFACTOR = 1.196
+            self.assertGreater(verify.evaluate_venturi_collar(0.20, 0.64, 7.0, 1.8)["tip_amp_mm"], 0.0)
+            verify.ONSET_PREFACTOR = 1.198
+            self.assertEqual(verify.evaluate_venturi_collar(0.20, 0.64, 7.0, 1.8)["P_total_harvested_mW"], 0.0)
+            verify.ONSET_PREFACTOR = 2.1
+            self.assertAlmostEqual(verify.evaluate_venturi_collar(0.20, 0.64, 7.0, 4.0)["P_total_harvested_mW"], p["P_total_at_4ms_if_onset_prefactor_2p1_mW"], places=3)
+        finally:
+            verify.ONSET_PREFACTOR = 0.95
+        # Matched-load coil damper k^2/(2R) = 0.0407 N s/m against 2 m omega with 0.529 g at 5.32 Hz
+        zeta = (1.85**2 / 84.0) / (2.0 * 5.294e-4 * 2.0 * math.pi * 5.322)
+        self.assertAlmostEqual(p["coil_damping_ratio_at_matched_load_not_in_model"], zeta, delta=0.01)
+        self.assertGreater(zeta, 1.0)
+        self.assertAlmostEqual(p["coil_share_of_power_at_4ms"], 1.0 - 0.0277 / 0.9244, places=3)
+        self.assertGreater(p["tip_amp_without_stop_at_4ms_mm"], p["assumed_tip_stop_mm"])
+
     def test_certificate_controls_and_diagnostics_are_consistent(self) -> None:
         cert = verify.run_verification()
-        self.assertEqual(cert["certificate_version"], "1.1.0")
-        self.assertEqual(len(cert["must_fail_controls"]), 8)
+        self.assertEqual(cert["certificate_version"], "1.2.0")
+        self.assertEqual(len(cert["must_fail_controls"]), 9)
         self.assertTrue(all(c["rejected"] for c in cert["must_fail_controls"]))
         diag = cert["physical_hardening_diagnostics"]
         self.assertLess(diag["turndown_1p8ms_legacy_plus6_power_ratio"], 0.46)

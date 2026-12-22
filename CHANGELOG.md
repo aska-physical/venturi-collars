@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0] - 2026-12-22
+### Fixed
+- **The reed was described as a carbon fiber reed.** In the model's own section the 35 um M55J core supplies 14.9% of the bending stiffness (10.18 uN m^2) and the two 84 um PVDF stacks supply 85.1% (58.26 uN m^2). `README.md` and `HANDOFF.md` now say so. `t_pvdf_tot` was the thickness per side, which matches 6 plies of 28 um, so the geometry was right and only the name was unclear; it is now `T_PVDF_SIDE_M`.
+- **Peak strain was labeled as M55J strain.** The 0.029% is at the outer PVDF face. The carbon reaches 0.005%. The certificate key `peak_cfrp_strain_pct` is kept for compatibility.
+- The masts cross-link said `3.32x-compacting`. That is by volume; by length it is 1.39x.
+### Added
+- Certificate blocks `reed_bending_stiffness_split` and `power_setting_assumptions`, must-fail control #9 (`carbon_core_is_the_main_bending_spring_of_the_reed`), and tests for both.
+- `README.md` states that 97% of the 0.924 mW comes from the magnet and coil, that the 4 mm tip stop and the amplitude and onset prefactors are assumed, and that coil damping is left out.
+- `README.md` compares the onset prefactor with a published inverted-flag test (2.1); the certificate records the 4.0 m/s power at that value (0.236 mW).
+### Unchanged
+- No input value and no power, speed or pressure result has changed.
+
 ## [1.1.0] - 2026-11-25
 ### Fixed
 - **Dimensionless supercritical Hopf amplitude (`supercritical_vel_factor`):** Removed the unexplained dimensional `+ 6.0` (`m^2/s^2`) constant from the flutter velocity denominator (replacing it with explicit optional `U_sat_m_s = 0.0` default). At `1.8 m/s` turndown, model output moves from `1.341 mm` / `0.1040 mW` to `1.991 mm` / `0.2291 mW` (conditioned on the uncalibrated `0.0026 m` amplitude prefactor in `verify.py:249`, confirming legacy `0.4539x` power distortion); `4.0` and `6.0 m/s` remain mechanically amplitude-limited at `4.0 mm` (`0.9244 mW`, `11.55x` margin).
